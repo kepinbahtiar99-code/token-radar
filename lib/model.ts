@@ -28,10 +28,29 @@
 // implied value is the entry's own claim, a prior for ranking, never a promise.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a
-// ceiling) plus strict pre-token protocols below the floor: no token recorded,
-// not a CEX, not a versioned pool, not a wrapped / staked / bridged product and
-// not an exchange's own product. Live-token protocols are kept apart and shown
-// as the market's own values, never mixed into the ranked board.
+// ceiling) plus every other rankable pre-token protocol in the snapshot, at any
+// TVL: no token recorded, not a CEX, not a versioned pool, not a wrapped /
+// staked / bridged product and not an exchange's own product. There is no TVL
+// floor on the early radar: a rankable protocol above the watchlist floor is
+// still a pre-token launch candidate, and the floor only ever guaranteed the
+// watchlist's inclusion, never capped the board. What stays out, and why: CEXs
+// (centralised exchanges, several with tokens already), bridges and canonical
+// bridges (wrapped or bridged representations of assets that already trade,
+// e.g. WBTC), liquid staking / restaking (receipt tokens of assets that
+// already trade), versioned pools (a V2/V3 deployment of another protocol —
+// including both versions would double-count one launch) and exchange
+// products. On this snapshot that is 40 watchlist rows plus 158 early rows;
+// the 144 pre-token protocols left out all fall in one of those excluded
+// groups, so no further defensible expansion exists in this snapshot: a
+// ~250-row board would need wrapped assets, CEXs or versioned pools ranked
+// as launches, which the record does not support. Live-token protocols are
+// kept apart and shown as the market's own values, never mixed into the
+// ranked board.
+//
+// Each row also carries an 80% range for its implied value, from the hold-out
+// residuals: implied / 10^p80 to implied x 10^p80, where p80 is the 80th
+// percentile of the hold-out's absolute log10 errors. It is a statement about
+// the model's error, not a price forecast.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -92,8 +111,8 @@ export const MODEL: ModelConstants = {
 /** The model's version label: the dashboard names it and the rules quote it. */
 export const MODEL_VERSION = 'radar-2';
 
-/** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
-export const EARLY_ROWS = 160;
+/** How many rankable pre-token protocols outside the watchlist the early radar carries, by TVL. The cap sits above the 158 this snapshot holds, so the cap never cuts a row. */
+export const EARLY_ROWS = 220;
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -121,6 +140,9 @@ export interface BoardRow {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  /** 80% range for the implied value, from the hold-out residuals (see the file header). Whole dollars, low at least $1. */
+  implied_value_low_usd: number;
+  implied_value_high_usd: number;
   model: {
     base_multiple: number;
     power_intercept: number;
@@ -148,6 +170,8 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  implied_value_low_usd: number;
+  implied_value_high_usd: number;
   watchlist: boolean;
   power_intercept: number;
   power_slope: number;
@@ -176,6 +200,8 @@ export interface Validation {
   within_2x_share: number;
   flat_median_log10_error: number;
   flat_within_2x_share: number;
+  /** 80th percentile of the model's absolute log10 errors on the hold-out: the half-width of a row's 80% range. */
+  p80_log10_error: number;
 }
 
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
@@ -324,6 +350,8 @@ export function validateModel(listed: SnapshotProtocol[], asOf: string, model: M
     flatErrs.push(Math.abs(Math.log10((p.tvl_usd * 0.25) / (p.mcap_usd as number))));
   }
   const within2 = (xs: number[]): number => xs.filter((e) => e <= Math.log10(2)).length / Math.max(1, xs.length);
+  const sorted = [...errs].sort((a, b) => a - b);
+  const p80 = sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.floor(0.8 * sorted.length))]!;
   return {
     listed_n: listed.length,
     test_n: test.length,
@@ -331,6 +359,7 @@ export function validateModel(listed: SnapshotProtocol[], asOf: string, model: M
     within_2x_share: round4(within2(errs)),
     flat_median_log10_error: round4(median(flatErrs)),
     flat_within_2x_share: round4(within2(flatErrs)),
+    p80_log10_error: round4(p80),
   };
 }
 
@@ -373,13 +402,18 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     const p = index.get(slug);
     if (p !== undefined) chosen.set(slug, p);
   }
-  // The early radar: strict pre-token protocols below the watchlist floor, by TVL, capped. Never a
-  // replacement for a watchlist row: a chosen protocol stays chosen.
+  // The early radar: every other rankable pre-token protocol in the snapshot,
+  // at any TVL, by TVL, capped. No floor: the watchlist floor never capped
+  // the board, it only guaranteed the watchlist. Never a replacement for a
+  // watchlist row: a chosen protocol stays chosen.
   const early = snapshot.protocols
-    .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
+    .filter((p) => !chosen.has(p.slug) && isRankable(p))
     .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
     .slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
+
+  // The hold-out's 80th-percentile error sets every row's 80% range.
+  const rangeFactor = Math.pow(10, validateModel(listedProtocols(snapshot.protocols), snapshot.as_of, model).p80_log10_error);
 
   const scored = [...chosen.values()].map((p) => {
     const v = impliedValue(p, snapshot.as_of, fitted, model);
@@ -401,6 +435,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     token_status: 'pre-token' as const,
     age_days: s.age,
     implied_value_usd: s.implied,
+    implied_value_low_usd: Math.max(1, Math.round(s.implied / rangeFactor)),
+    implied_value_high_usd: Math.round(s.implied * rangeFactor),
     model: {
       base_multiple: round4(s.base / s.p.tvl_usd),
       power_intercept: round4(fitted.intercept),
@@ -555,6 +591,8 @@ export function radarRow(row: BoardRow): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
+    implied_value_low_usd: row.implied_value_low_usd,
+    implied_value_high_usd: row.implied_value_high_usd,
     watchlist: false, // buildRadar fills this in from the snapshot's watchlist
     power_intercept: row.model.power_intercept,
     power_slope: row.model.power_slope,

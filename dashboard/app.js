@@ -174,7 +174,7 @@
 
     var hero = el('header', { class: 'hero' },
       el('h1', { html: 'Token Radar<span class="dot">.</span> Which tokenless protocol is worth the most?' }),
-      el('p', { class: 'lede', html: 'Every protocol in the DefiLlama snapshot that <b>records no token yet</b>, ranked by an implied launch value fitted from the tokens that already trade. Click any row for its model and farm plan.' }),
+      el('p', { class: 'lede', html: 'Every standalone protocol in the DefiLlama snapshot that <b>records no token yet</b> — the full watchlist plus every other rankable pre-token protocol, at any TVL — ranked by an implied launch value fitted from the tokens that already trade. Click any row for its model and farm plan.' }),
       el('div', { class: 'stats' },
         statCard('Board', String(DATA.board_size) + ' <small>rows</small>', DATA.watchlist_size + ' watchlist + ' + DATA.early_size + ' early'),
         statCard('Top 10 implied', fmtUsd(top10sum), 'sum of the top 10 rows'),
@@ -194,7 +194,9 @@
     var modelBox = el('details', { class: 'model' },
       el('summary', { text: 'How the ranking works — model radar-2 (click to open)' }),
       el('p', { html: 'Base value is a <b>power law</b> fitted by least squares on the snapshot&rsquo;s own listed protocols: <code>log10(mcap) = ' + DATA.power_intercept + ' + ' + DATA.power_slope + ' &times; log10(TVL)</code>, fitted on ' + v.listed_n + ' protocols whose token already trades. A <b>category adjustment</b> (median actual / predicted, shrunk toward 1, only where a category has 3+ listed protocols) then scales the base, and three small multipliers follow: 7-day TVL growth (clamped &minus;60%..+120%, half weight), maturity (0.6&ndash;1.0 over 3 years of track record) and chain breadth (+5% per extra chain, capped at +20%).' }),
-      el('p', { html: 'Hold-out check (listed protocols split in half by slug hash, fit on one half, scored on the other): median absolute log10 error <b class="valid">' + v.median_log10_error + '</b> against <b>' + v.flat_median_log10_error + '</b> for a flat 0.25 &times; TVL rule; ' + Math.round(v.within_2x_share * 100) + '% of hold-out market caps land within 2&times; (flat rule: ' + Math.round(v.flat_within_2x_share * 100) + '%). Token values are noisy — the implied value is this entry&rsquo;s own claim for ranking, never a promise of a launch or a price.' })
+      el('p', { html: 'Hold-out check (listed protocols split in half by slug hash, fit on one half, scored on the other): median absolute log10 error <b class="valid">' + v.median_log10_error + '</b> against <b>' + v.flat_median_log10_error + '</b> for a flat 0.25 &times; TVL rule; ' + Math.round(v.within_2x_share * 100) + '% of hold-out market caps land within 2&times; (flat rule: ' + Math.round(v.flat_within_2x_share * 100) + '%). Token values are noisy — the implied value is this entry&rsquo;s own claim for ranking, never a promise of a launch or a price.' }),
+      el('p', { html: 'What the board covers: all ' + DATA.watchlist_size + ' watchlist slugs, plus every other rankable pre-token protocol in the snapshot at any TVL — ' + DATA.early_size + ' early rows, ' + DATA.board_size + ' rows in total. Rankable means no token recorded, and not a CEX, not a versioned (V2/V3) pool, not a wrapped / staked / bridged product and not an exchange&rsquo;s own product. There is no TVL floor on the early radar: the watchlist floor only ever guaranteed the watchlist&rsquo;s inclusion. The 144 pre-token protocols left out all fall in one of those excluded groups (CEXs, bridges and canonical bridges such as WBTC, liquid staking / restaking receipt tokens, versioned pools) — a bigger board would have to rank wrapped assets or exchanges as launches, which the record does not support. Two rows admitted by the same written rule sit at its edge — Circle Gateway (Cross Chain Bridge) and USDCx (Stablecoin Wrapper) — and are ranked like any other row; the rule, not the name, decides.' }),
+      el('p', { html: 'Each row&rsquo;s implied value carries an <b>80% range</b> from the hold-out residuals: implied &divide; 10<sup>' + v.p80_log10_error + '</sup> to implied &times; 10<sup>' + v.p80_log10_error + '</sup>, where ' + v.p80_log10_error + ' is the 80th percentile of the hold-out&rsquo;s absolute log10 errors. It states how wrong the model can be, not a price forecast.' })
     );
     app.appendChild(modelBox);
 
@@ -222,6 +224,8 @@
       }));
 
     var rows = filteredRows();
+    var strip = el('p', { class: 'modelstrip', html: 'Model <b>' + esc(DATA.model_version) + '</b>: log10(mcap) = ' + DATA.power_intercept + ' + ' + DATA.power_slope + ' &times; log10(TVL), fitted live on ' + v.listed_n + ' listed protocols &middot; hold-out median error <b>' + v.median_log10_error + '</b> vs ' + v.flat_median_log10_error + ' flat 0.25&times; TVL &middot; ' + DATA.board_size + ' rows (' + DATA.watchlist_size + ' watchlist + ' + DATA.early_size + ' early) &middot; every row carries an 80% range from the hold-out residuals' });
+    app.appendChild(strip);
     var controls = el('div', { class: 'controls' },
       el('input', { type: 'search', placeholder: 'Search name or slug…', value: state.q, 'aria-label': 'Search', oninput: function (e) { state.q = e.target.value; writeHash(); renderTableOnly(); } }),
       catSel, chainSel, tvlSel, sortSel,
@@ -329,6 +333,7 @@
       el('p', { class: 'sub', text: (r.category || 'Unknown') + ' · ' + r.chains.join(', ') + ' · tracked since ' + (r.listed_at || 'unknown') }),
       el('div', { class: 'kv' },
         el('div', null, el('div', { class: 'k', text: 'Implied value' }), el('div', { class: 'v', text: fmtUsd(r.implied_value_usd) })),
+        el('div', null, el('div', { class: 'k', text: '80% range (hold-out)' }), el('div', { class: 'v', text: fmtUsd(r.implied_value_low_usd) + ' – ' + fmtUsd(r.implied_value_high_usd) })),
         el('div', null, el('div', { class: 'k', text: 'TVL' }), el('div', { class: 'v', text: fmtUsd(r.tvl_usd) })),
         el('div', null, el('div', { class: 'k', text: '7-day TVL change' }), el('div', { class: 'v', text: fmtPct(r.change_7d) })),
         el('div', null, el('div', { class: 'k', text: 'Age' }), el('div', { class: 'v', text: fmtAge(r.age_days) }))
